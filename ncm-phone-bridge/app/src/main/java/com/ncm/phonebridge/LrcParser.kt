@@ -18,6 +18,13 @@ object LrcParser {
     private val yrcHead = Regex("^\\[(\\d+),(\\d+)]")
     private val yrcWord = Regex("\\((\\d+),(\\d+),\\d+\\)([^()]*)")
 
+    /** 文本一致时允许的时间偏移：LRC 显示早于 YRC 开口是常态。 */
+    private const val MATCH_EARLY_MS = 1200L
+    private const val MATCH_LATE_MS = 2000L
+
+    /** 文本只能模糊对上时，要求两边几乎同时。 */
+    private const val NEAR_MS = 400L
+
     fun parse(lrc: String?, offsetMs: Long = 0L): MutableList<LrcLine> {
         val out = ArrayList<LrcLine>()
         if (lrc.isNullOrBlank()) return out
@@ -81,6 +88,85 @@ object LrcParser {
         }
         out.sortBy { it.time }
         return out
+    }
+
+    /**
+     * 把 YRC 的逐字时间挂到 LRC 的行上。
+     *
+     * 两边的「行首」含义不一样：LRC 的行首是这一行**开始显示**的时间，YRC 的行首是
+     * 第一个字**开口**的时间。同一个句子，两者差 100~500ms 很常见，句子前面有拖音
+     * 或伴奏时能差到 1~2 秒。所以不能只按时间 ±N 毫秒去对，会大面积漏挂、逐字忽有忽无。
+     *
+     * 这里的做法是「文本优先、时间兜底」：
+     *   1. 去掉空白后文本完全一致 —— 视为同一行，时间窗放到 -1.2s ~ +2s；
+     *   2. 文本对不上时，只在 ±400ms 内、且去掉标点后互为包含的行上挂；
+     *   3. 一行 YRC 只能被用一次，避免副歌重复句把同一份逐字反复挂到多行上。
+     *
+     * 另外，空行（伴奏间隔）不参与匹配 —— 它一旦参与，就会抢走下一行真正歌词的逐字数据。
+     */
+    fun attachWords(lines: List<LrcLine>, yrcLines: List<LrcLine>) {
+        if (lines.isEmpty() || yrcLines.isEmpty()) return
+        val pool = yrcLines.filter { !it.words.isNullOrEmpty() }.sortedBy { it.time }
+        if (pool.isEmpty()) return
+        val times = LongArray(pool.size) { pool[it].time }
+        val used = BooleanArray(pool.size)
+
+        for (line in lines) {
+            val key = squash(line.text)
+            if (key.isEmpty()) continue
+            var i = lowerBound(times, line.time - MATCH_EARLY_MS)
+            var best = -1
+            var bestScore = Long.MIN_VALUE
+            while (i < pool.size && pool[i].time <= line.time + MATCH_LATE_MS) {
+                if (!used[i]) {
+                    val dt = pool[i].time - line.time
+                    val exact = squash(pool[i].text) == key
+                    val loose = !exact && kotlin.math.abs(dt) <= NEAR_MS &&
+                        looseMatch(loose(pool[i].text), loose(line.text))
+                    if (exact || loose) {
+                        val score = (if (exact) 1_000_000L else 0L) - kotlin.math.abs(dt)
+                        if (score > bestScore) {
+                            bestScore = score
+                            best = i
+                        }
+                    }
+                }
+                i++
+            }
+            if (best >= 0) {
+                line.words = pool[best].words
+                used[best] = true
+            }
+        }
+    }
+
+    private fun lowerBound(times: LongArray, value: Long): Int {
+        var lo = 0
+        var hi = times.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (times[mid] < value) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private val PUNCT = " \u3000,，.。、!！?？:：;；'\"“”‘’()（）[]【】{}<>《》-—–~～·…&/|+".toSet()
+
+    /** 只去掉空白：用来判断两行是不是同一句。 */
+    private fun squash(s: String?): String =
+        if (s == null) "" else s.filterNot { it.isWhitespace() }
+
+    /** 去掉空白和标点：用来容忍标点/空格写法差异。 */
+    private fun loose(s: String?): String =
+        if (s == null) "" else s.filterNot { it.isWhitespace() || it in PUNCT }
+
+    private fun looseMatch(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val short = if (a.length <= b.length) a else b
+        val long = if (a.length <= b.length) b else a
+        if (!long.contains(short)) return false
+        return long.startsWith(short) || short.length * 100 / long.length >= 55
     }
 
     fun mergeTranslation(main: List<LrcLine>, trans: List<LrcLine>, tolerance: Long = 60L) {

@@ -129,6 +129,11 @@ After that you do not need to touch the system settings UI.
   first, falls back to `lv=1`, and then tries LRCLIB when NetEase has nothing. LRCLIB results are
   validated against title, artist and duration before use, so a same-name track cannot leak its
   lyrics in. If a track is still blank after upgrading, neither source has lyrics for it.
+- **Word-by-word (karaoke) highlight**: NetEase only ships YRC word timings for part of its catalogue
+  (mostly newer tracks). Tracks with YRC light up per character; the rest only highlight a whole line.
+  A YRC line starts at the first sung syllable while an LRC line starts when the line appears, a
+  difference of 0.2–0.5 s, so words are attached by text rather than by strict time matching.
+  Credit lines such as "作词 / 作曲" carry no vocals and may stay line-synced.
 - Lyrics and covers come from NetEase **public endpoints** — unofficial usage. If those endpoints
   change, matching may stop temporarily (it degrades to showing the title only).
 

@@ -12,9 +12,6 @@ object NeteaseApi {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
     private const val REFERER = "https://music.163.com/"
 
-    /** LRC 行与 YRC 行的时间容差：超出这个范围就不把逐字挂上去。 */
-    private const val YRC_MATCH_TOLERANCE_MS = 150L
-
     data class Song(
         val id: Long,
         val name: String,
@@ -162,18 +159,9 @@ object NeteaseApi {
 
         val lines: MutableList<LrcLine> = if (lrcLines.isNotEmpty()) lrcLines else yrcLines
 
-        // 逐字只在两边行时间能对上（±150ms）时才挂，对不上就保持整行高亮，
-        // 避免歌词版本不同导致逐字错位。
+        // 逐字按「文本优先 + 时间兜底」挂到 LRC 的行上，见 LrcParser.attachWords。
         if (lrcLines.isNotEmpty() && yrcLines.isNotEmpty()) {
-            var j = 0
-            for (line in lines) {
-                while (j < yrcLines.size && yrcLines[j].time < line.time - YRC_MATCH_TOLERANCE_MS) j++
-                val cand = yrcLines.getOrNull(j) ?: continue
-                if (cand.words.isNullOrEmpty()) continue
-                if (kotlin.math.abs(cand.time - line.time) <= YRC_MATCH_TOLERANCE_MS) {
-                    line.words = cand.words
-                }
-            }
+            LrcParser.attachWords(lines, yrcLines)
         }
 
         if (lines.isNotEmpty() && set.tlrc.isNotBlank()) {
