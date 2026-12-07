@@ -15,6 +15,8 @@
 
   :root {
     --accent: #e35b5b;
+    /* 逐字高亮色：在 --accent 基础上往白里提亮，保证比未唱的字更醒目 */
+    --accent-lit: #ffa0a0;
     --fg: #f5f5f7;
     --muted: rgba(245,245,247,.56);
     --faint: rgba(245,245,247,.14);
@@ -32,6 +34,8 @@
 
   html[data-theme="light"] {
     --fg: #17171a;
+    /* 浅色底上要反过来压深，否则提亮后的高亮色跟白底糊在一起 */
+    --accent-lit: #c23a3a;
     --muted: rgba(23,23,26,.58);
     --faint: rgba(23,23,26,.13);
     --faint2: rgba(23,23,26,.06);
@@ -294,8 +298,14 @@
   html[data-theme="light"] .line { opacity: .28; }
   html[data-theme="light"] .line.past { opacity: .14; }
   html[data-theme="light"] .line.on { opacity: 1; }
-  .line.on .wd.on { color: var(--accent); }
-  .line .wd { transition: color .12s linear; }
+  /* 逐字高亮：未唱到的字压暗，唱到的字用提亮版主色。
+     原来整行字都是近白色，唱过的部分反而比没唱的暗，看起来像"越唱越黑"。 */
+  .line.on .wd { opacity: .55; }
+  .line .wd { transition: color .12s linear, opacity .12s linear; }
+  .line.on .wd.on { color: var(--accent-lit); opacity: 1; }
+  html[data-theme="light"] .line.on .wd { opacity: .5; }
+  /* 浅色主题这条特异性比 .line.on .wd.on 高，必须显式放开，否则唱到的字也被压到 50% */
+  html[data-theme="light"] .line.on .wd.on { opacity: 1; }
 
   .hint {
     position: absolute; inset: 0;
@@ -1103,6 +1113,7 @@
 
   function applyPrefs() {
     document.documentElement.setAttribute('data-theme', prefs.theme);
+    applyAccentToDom();   // 明暗主题切换后重算逐字高亮色
     document.documentElement.style.setProperty('--lyric', prefs.size + 'px');
     els.rgSize.value = prefs.size;
     els.valSize.textContent = prefs.size + 'px';
@@ -1218,6 +1229,21 @@
   }
 
   // ---------- 封面主色 ----------
+  // --accent 用于按钮 / 进度条 / 面板高亮，--accent-lit 只用于逐字歌词：
+  // 暗色主题往白里提亮（比未唱的字更醒目），浅色主题往黑里压深。
+  var accentRgb = null;
+  function applyAccentToDom() {
+    if (!accentRgb) return;
+    var r = accentRgb[0], g = accentRgb[1], b = accentRgb[2];
+    var light = document.documentElement.getAttribute('data-theme') === 'light';
+    var k = light ? 0.45 : 0.42;          // 与黑色 / 白色混合的比例
+    var mr = light ? r * (1 - k) : r + (255 - r) * k;
+    var mg = light ? g * (1 - k) : g + (255 - g) * k;
+    var mb = light ? b * (1 - k) : b + (255 - b) * k;
+    document.documentElement.style.setProperty('--accent', 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')');
+    document.documentElement.style.setProperty('--accent-lit', 'rgb(' + Math.round(mr) + ',' + Math.round(mg) + ',' + Math.round(mb) + ')');
+  }
+
   function extractAccent(url) {
     if (!url) return;
     var img = new Image();
@@ -1244,9 +1270,12 @@
         var lum = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
         if (lum < 0.42) { var k = 0.42 / Math.max(lum, 0.06); R *= k; G *= k; B *= k; }
         R = Math.min(255, R * 1.06); G = Math.min(255, G * 1.06); B = Math.min(255, B * 1.06);
-        document.documentElement.style.setProperty(
-          '--accent', 'rgb(' + Math.round(R) + ',' + Math.round(G) + ',' + Math.round(B) + ')'
-        );
+        accentRgb = [
+          Math.max(0, Math.min(255, Math.round(R))),
+          Math.max(0, Math.min(255, Math.round(G))),
+          Math.max(0, Math.min(255, Math.round(B)))
+        ];
+        applyAccentToDom();
       } catch (e) { /* 跨域或读取失败就保留默认色 */ }
     };
     img.src = url;
