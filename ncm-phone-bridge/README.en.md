@@ -126,13 +126,15 @@ After that you do not need to touch the system settings UI.
 - **Obscure tracks showing "no timed lyrics"**: the NetEase lyric endpoint has two parameter sets.
   `lv=1` returns an empty string for some tracks (typically DJ edits, covers, unreleased tracks and
   live recordings), while `lv=-1` returns the timed original. Since v1.5.6 the app requests `lv=-1`
-  first, falls back to `lv=1`, and then tries LRCLIB when NetEase has nothing. LRCLIB results are
-  validated against title, artist and duration before use, so a same-name track cannot leak its
-  lyrics in. If a track is still blank after upgrading, neither source has lyrics for it.
+  first, falls back to `lv=1`, and then tries **Kuwo** (LRCX) followed by LRCLIB when NetEase has
+  nothing. Every external candidate is validated against title, artist and duration before use, so
+  a same-name track cannot leak its lyrics in. If a track is still blank after upgrading, none of
+  these sources has lyrics for it.
 - **Word-by-word (karaoke) highlight**: NetEase only ships YRC word timings for part of its catalogue
-  (mostly newer tracks). Tracks with YRC light up per character; the rest only highlight a whole line.
-  A YRC line starts at the first sung syllable while an LRC line starts when the line appears, a
-  difference of 0.2–0.5 s, so words are attached by text rather than by strict time matching.
+  (mostly newer tracks), while Kuwo provides LRCX with word timings. Both sources are used: when
+  NetEase has no YRC, Kuwo LRCX supplies word timings for NetEase's line-synced lyrics. Lines are
+  aligned in song order by text (identical text ignores the time gap; near-identical text needs
+  ≥70% similarity and ≤4 s difference), so every line with word timings becomes word-synced.
   Credit lines such as "作词 / 作曲" carry no vocals and may stay line-synced.
 - Lyrics and covers come from NetEase **public endpoints** — unofficial usage. If those endpoints
   change, matching may stop temporarily (it degrades to showing the title only).

@@ -18,12 +18,11 @@ object LrcParser {
     private val yrcHead = Regex("^\\[(\\d+),(\\d+)]")
     private val yrcWord = Regex("\\((\\d+),(\\d+),\\d+\\)([^()]*)")
 
-    /** 文本一致时允许的时间偏移：LRC 显示早于 YRC 开口是常态。 */
-    private const val MATCH_EARLY_MS = 1200L
-    private const val MATCH_LATE_MS = 2000L
+    /** 文本只能模糊对上时，允许的最大时间差。 */
+    private const val LOOSE_WINDOW_MS = 4000L
 
-    /** 文本只能模糊对上时，要求两边几乎同时。 */
-    private const val NEAR_MS = 400L
+    /** 模糊匹配的最低相似度（百分比）。 */
+    private const val LOOSE_SIMILARITY = 70
 
     fun parse(lrc: String?, offsetMs: Long = 0L): MutableList<LrcLine> {
         val out = ArrayList<LrcLine>()
@@ -91,63 +90,104 @@ object LrcParser {
     }
 
     /**
-     * 把 YRC 的逐字时间挂到 LRC 的行上。
+     * 把逐字歌词（网易云 YRC 或酷我 LRCX 转成的 LrcLine）挂到 LRC 行上。
      *
-     * 两边的「行首」含义不一样：LRC 的行首是这一行**开始显示**的时间，YRC 的行首是
-     * 第一个字**开口**的时间。同一个句子，两者差 100~500ms 很常见，句子前面有拖音
-     * 或伴奏时能差到 1~2 秒。所以不能只按时间 ±N 毫秒去对，会大面积漏挂、逐字忽有忽无。
+     * LRC 的行首是「这一行开始显示」的时间，YRC/KRC 的行首是「第一个字开口」的时间；
+     * 同一句两者差 0.1~3 秒很常见（前奏、拖音越长差得越多）。旧做法按 ±N 秒时间窗
+     * 匹配，超窗的整行就拿不到逐字，表现是同一首歌有的行逐字、有的行只能整行高亮。
      *
-     * 这里的做法是「文本优先、时间兜底」：
-     *   1. 去掉空白后文本完全一致 —— 视为同一行，时间窗放到 -1.2s ~ +2s；
-     *   2. 文本对不上时，只在 ±400ms 内、且去掉标点后互为包含的行上挂；
-     *   3. 一行 YRC 只能被用一次，避免副歌重复句把同一份逐字反复挂到多行上。
+     * 现在改为整首歌词顺序对齐（动态规划）：
+     *   1. 去空白后文本完全一致 —— 不管时间差多少都算同一行，时间只用来在重复句里挑最近一次；
+     *   2. 文本只差个别字/标点（如「呐」与「吶」）—— 相似度 >= 70% 且时间差 <= 4 秒；
+     *   3. 对齐严格保持前后顺序、一行逐字只用一次，副歌重复句不会串行；
+     *   4. 空行 / 制作信息等没有逐字的行不占用逐字数据。
      *
-     * 另外，空行（伴奏间隔）不参与匹配 —— 它一旦参与，就会抢走下一行真正歌词的逐字数据。
+     * @param onlyMissing 只给还没有逐字的行补，已有逐字的行保持原样。
+     * @return 成功挂上逐字的行数。
      */
-    fun attachWords(lines: List<LrcLine>, yrcLines: List<LrcLine>) {
-        if (lines.isEmpty() || yrcLines.isEmpty()) return
-        val pool = yrcLines.filter { !it.words.isNullOrEmpty() }.sortedBy { it.time }
-        if (pool.isEmpty()) return
-        val times = LongArray(pool.size) { pool[it].time }
-        val used = BooleanArray(pool.size)
+    fun attachWords(
+        lines: List<LrcLine>,
+        wordLines: List<LrcLine>,
+        onlyMissing: Boolean = false
+    ): Int {
+        if (lines.isEmpty() || wordLines.isEmpty()) return 0
+        val pool = wordLines
+            .filter { !it.words.isNullOrEmpty() && squash(it.text).isNotEmpty() }
+            .sortedBy { it.time }
+        if (pool.isEmpty()) return 0
 
-        for (line in lines) {
-            val key = squash(line.text)
-            if (key.isEmpty()) continue
-            var i = lowerBound(times, line.time - MATCH_EARLY_MS)
-            var best = -1
-            var bestScore = Long.MIN_VALUE
-            while (i < pool.size && pool[i].time <= line.time + MATCH_LATE_MS) {
-                if (!used[i]) {
-                    val dt = pool[i].time - line.time
-                    val exact = squash(pool[i].text) == key
-                    val loose = !exact && kotlin.math.abs(dt) <= NEAR_MS &&
-                        looseMatch(loose(pool[i].text), loose(line.text))
-                    if (exact || loose) {
-                        val score = (if (exact) 1_000_000L else 0L) - kotlin.math.abs(dt)
-                        if (score > bestScore) {
-                            bestScore = score
-                            best = i
-                        }
+        val targets = ArrayList<Int>()
+        for (i in lines.indices) {
+            if (squash(lines[i].text).isEmpty()) continue
+            targets.add(i)
+        }
+        if (targets.isEmpty()) return 0
+
+        val n = targets.size
+        val m = pool.size
+        val dp = Array(n + 1) { IntArray(m + 1) }
+        // 0 = 跳过 LRC 行，1 = 跳过逐字行，2 = 匹配
+        val bt = Array(n + 1) { ByteArray(m + 1) }
+
+        val targetText = Array(n) { squash(lines[targets[it]].text) }
+        val targetLoose = Array(n) { loose(lines[targets[it]].text) }
+        val poolText = Array(m) { squash(pool[it].text) }
+        val poolLoose = Array(m) { loose(pool[it].text) }
+
+        for (i in 1..n) {
+            val line = lines[targets[i - 1]]
+            val a = targetText[i - 1]
+            val la = targetLoose[i - 1]
+            for (j in 1..m) {
+                var best = dp[i - 1][j]
+                var how: Byte = 0
+                if (dp[i][j - 1] > best) {
+                    best = dp[i][j - 1]
+                    how = 1
+                }
+                val cand = pool[j - 1]
+                val dt = kotlin.math.abs(cand.time - line.time)
+                var match = 0
+                if (a == poolText[j - 1]) {
+                    // 文本完全一致：时间只作为重复句的优先级，不设窗口上限
+                    match = 100_000 - kotlin.math.min(dt, 90_000L).toInt()
+                } else if (dt <= LOOSE_WINDOW_MS) {
+                    val sim = similarity(la, poolLoose[j - 1])
+                    if (sim >= LOOSE_SIMILARITY) {
+                        match = 200 + sim * 10 - (dt / 50).toInt()
                     }
                 }
-                i++
-            }
-            if (best >= 0) {
-                line.words = pool[best].words
-                used[best] = true
+                if (match > 0) {
+                    val total = dp[i - 1][j - 1] + match
+                    if (total > best) {
+                        best = total
+                        how = 2
+                    }
+                }
+                dp[i][j] = best
+                bt[i][j] = how
             }
         }
-    }
 
-    private fun lowerBound(times: LongArray, value: Long): Int {
-        var lo = 0
-        var hi = times.size
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (times[mid] < value) lo = mid + 1 else hi = mid
+        var i = n
+        var j = m
+        var attached = 0
+        while (i > 0 && j > 0) {
+            when (bt[i][j].toInt()) {
+                2 -> {
+                    val line = lines[targets[i - 1]]
+                    if (!onlyMissing || line.words.isNullOrEmpty()) {
+                        line.words = pool[j - 1].words
+                        attached++
+                    }
+                    i--
+                    j--
+                }
+                1 -> j--
+                else -> i--
+            }
         }
-        return lo
+        return attached
     }
 
     private val PUNCT = " \u3000,，.。、!！?？:：;；'\"“”‘’()（）[]【】{}<>《》-—–~～·…&/|+".toSet()
@@ -160,13 +200,27 @@ object LrcParser {
     private fun loose(s: String?): String =
         if (s == null) "" else s.filterNot { it.isWhitespace() || it in PUNCT }
 
-    private fun looseMatch(a: String, b: String): Boolean {
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a == b) return true
-        val short = if (a.length <= b.length) a else b
-        val long = if (a.length <= b.length) b else a
-        if (!long.contains(short)) return false
-        return long.startsWith(short) || short.length * 100 / long.length >= 55
+    private fun similarity(a: String, b: String): Int {
+        if (a.isEmpty() || b.isEmpty()) return 0
+        if (a == b) return 100
+        val x = a.lowercase()
+        val y = b.lowercase()
+        val maxLen = maxOf(x.length, y.length)
+        if (kotlin.math.abs(x.length - y.length) * 100 > maxLen * 30) return 0
+        var prev = IntArray(y.length + 1) { it }
+        var cur = IntArray(y.length + 1)
+        for (i in 1..x.length) {
+            cur[0] = i
+            for (j in 1..y.length) {
+                val cost = if (x[i - 1] == y[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            val tmp = prev
+            prev = cur
+            cur = tmp
+        }
+        val dist = prev[y.length]
+        return ((1.0 - dist.toDouble() / maxLen) * 100.0).toInt().coerceIn(0, 100)
     }
 
     fun mergeTranslation(main: List<LrcLine>, trans: List<LrcLine>, tolerance: Long = 60L) {

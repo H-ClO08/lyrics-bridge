@@ -41,7 +41,7 @@
 
 ### 方案一：只装手机 App（推荐）
 
-1. 下载 [`ncm-phone-bridge-v1.5.8.apk`](https://github.com/H-ClO08/lyrics-bridge/releases/download/v1.5.8/ncm-phone-bridge-v1.5.8.apk) 并安装
+1. 下载 [`ncm-phone-bridge-v1.5.9.apk`](https://github.com/H-ClO08/lyrics-bridge/releases/download/v1.5.9/ncm-phone-bridge-v1.5.9.apk) 并安装
 2. 打开 App，按提示授予**通知使用权**（读播放状态必需）
 3. 平板 / 电脑浏览器打开 App 首页显示的地址，例如 `http://192.168.1.23:8787`
 4. 想用平板收藏和切歌 → App 内扫码登录网易云账号
@@ -63,7 +63,7 @@ node src/server.js --source=mock   # 没有手机也能先看效果
 
 ## 能做什么
 
-- **逐行 / 逐字歌词**：按「歌名 + 歌手 + 时长」到网易云匹配，封面、进度、翻译一并显示；有 YRC 的曲目做逐字高亮
+- **逐行 / 逐字歌词**：按「歌名 + 歌手 + 时长」到网易云匹配，封面、进度、翻译一并显示；有 YRC 的曲目做逐字高亮；网易云没逐字时用酷我 LRCX 补全，没歌词时依次用酷我、LRCLIB 兜底
 - **平板直控**：上一首 / 播放暂停 / 下一首 / 红心收藏，全部走手机本地，不经过电脑
 - **响应式布局**：分屏、横幅、竖屏三种布局，控制条与封面居中对齐，页面锁定不滚动
 - **零第三方依赖**：手机端纯 Java/Kotlin 手写 HTTP 服务；电脑端只用 Node 内置模块
@@ -96,7 +96,7 @@ node src/server.js --source=mock   # 没有手机也能先看效果
 │   │   ├── NeteaseAccount.kt       扫码登录 / 收藏
 │   │   └── Weapi.java              网易云 weapi 加密（纯 Java）
 │   ├── app/src/main/assets/index.html   手机内置歌词页
-│   └── ncm-phone-bridge-v1.5.8.apk      当前发布版
+│   └── ncm-phone-bridge-v1.5.9.apk      当前发布版
 └── ncm-nowplaying/          # Node.js 电脑端
     ├── src/                 服务、Hub、歌词匹配、来源适配
     ├── public/index.html    浏览器歌词页
@@ -109,7 +109,7 @@ node src/server.js --source=mock   # 没有手机也能先看效果
 
 ## 已知限制
 
-- 仅适配**网易云音乐**的媒体会话与歌词源，其它播放器需要自行改匹配逻辑
+- 仅适配**网易云音乐**的媒体会话；歌词以网易云为主，酷我 / LRCLIB 仅作补全与兜底，其它播放器需要自行改匹配逻辑
 - 手机与平板需在**同一局域网**；部分路由器的 AP 隔离会阻断直连
 - 通知使用权在部分定制 ROM 上被限制，需要「允许受限设置」
 - 歌词匹配依赖网易云搜索接口，冷门曲目可能匹配不到，可在页面上手动纠正

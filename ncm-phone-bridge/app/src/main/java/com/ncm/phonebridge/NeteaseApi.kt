@@ -290,12 +290,55 @@ object NeteaseApi {
         }
     }
 
+    /** 制作人信息行（作词 / 作曲 / 编曲 / 出品…）：不算正文歌词。 */
+    private val CREDIT_LINE =
+        Regex("^[\\u4e00-\\u9fa5A-Za-z0-9·．\\.\\s]{2,10}\\s*[:：]\\s*\\S")
+
+    private fun isOnlyCredits(lines: List<LrcLine>): Boolean {
+        val withText = lines.filter { it.text.isNotBlank() }
+        return withText.isNotEmpty() && withText.all { CREDIT_LINE.containsMatchIn(it.text.trim()) }
+    }
+
+    /**
+     * 歌词兜底链：
+     *   网易云有正文歌词 → 直接用；
+     *     如果只有行级（没有逐字），去酷我找同一首歌的逐字歌词补上逐字；
+     *   网易云没有正文（空 / 只有制作人信息）→ 酷我 → LRCLIB。
+     */
+    private fun ensureLyrics(
+        initial: MutableList<LrcLine>,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long
+    ): MutableList<LrcLine> {
+        val lines = initial
+        if (lines.isEmpty() || isOnlyCredits(lines)) {
+            val kw = KuwoApi.resolve(title, artist, album, durationMs)
+            if (kw.isNotEmpty()) return kw
+            val lr = lrclibLyrics(title, artist, album, durationMs)
+            if (lr.isNotEmpty()) return lr
+            return lines
+        }
+        val missingWords = lines.any {
+            it.text.isNotBlank() && it.words.isNullOrEmpty() &&
+                !CREDIT_LINE.containsMatchIn(it.text.trim())
+        }
+        if (missingWords) {
+            val kw = KuwoApi.resolve(title, artist, album, durationMs)
+            if (kw.isNotEmpty()) {
+                LrcParser.attachWords(lines, kw, onlyMissing = true)
+            }
+        }
+        return lines
+    }
+
     fun resolveById(songId: Long): Resolved? {
         val d = detail(songId) ?: return null
-        var lines = buildLines(lyricRaw(songId))
-        if (lines.isEmpty()) {
-            lines = lrclibLyrics(d.title, d.artist, d.album, d.durationMs)
-        }
+        val lines = ensureLyrics(
+            buildLines(lyricRaw(songId)),
+            d.title, d.artist, d.album, d.durationMs
+        )
         return Resolved(
             songId = songId,
             title = d.title,
@@ -311,7 +354,7 @@ object NeteaseApi {
         .replace(Regex("[\\s\\-_.·、,，。!！?？'\"()（）\\[\\]【】&+/|:~]"), "")
         .replace(Regex("\\((feat|ft|live|remaster|cover)[^)]*\\)"), "")
 
-    private fun similarity(a: String, b: String): Int {
+    internal fun similarity(a: String, b: String): Int {
         val x = normalize(a)
         val y = normalize(b)
         if (x.isEmpty() || y.isEmpty()) return 0
@@ -342,11 +385,21 @@ object NeteaseApi {
         title: String,
         artist: String,
         durationMs: Long
+    ): Boolean = acceptable(candidate.name, candidate.artists, candidate.durationMs, title, artist, durationMs)
+
+    /** 候选校验的通用实现，酷我源也走同一套门槛。 */
+    internal fun acceptable(
+        name: String,
+        artists: String,
+        candDurationMs: Long,
+        title: String,
+        artist: String,
+        durationMs: Long
     ): Boolean {
-        val t = similarity(candidate.name, title)
-        val a = if (artist.isBlank()) -1 else similarity(candidate.artists, artist)
-        val durDiff = if (durationMs > 0 && candidate.durationMs > 0) {
-            abs(candidate.durationMs - durationMs)
+        val t = similarity(name, title)
+        val a = if (artist.isBlank()) -1 else similarity(artists, artist)
+        val durDiff = if (durationMs > 0 && candDurationMs > 0) {
+            abs(candDurationMs - durationMs)
         } else {
             -1L
         }
@@ -420,10 +473,10 @@ object NeteaseApi {
             return null
         }
 
-        var lines = buildLines(lyricRaw(chosen.id))
-        if (lines.isEmpty()) {
-            lines = lrclibLyrics(chosen.name, chosen.artists, chosen.album, chosen.durationMs)
-        }
+        val lines = ensureLyrics(
+            buildLines(lyricRaw(chosen.id)),
+            chosen.name, chosen.artists, chosen.album, chosen.durationMs
+        )
         val resolved = Resolved(
             songId = chosen.id,
             title = chosen.name,

@@ -43,7 +43,7 @@ such as BetterLyrics to take over rendering.
 
 ### Option 1: phone app only (recommended)
 
-1. Download and install [`ncm-phone-bridge-v1.5.8.apk`](https://github.com/H-ClO08/lyrics-bridge/releases/download/v1.5.8/ncm-phone-bridge-v1.5.8.apk)
+1. Download and install [`ncm-phone-bridge-v1.5.9.apk`](https://github.com/H-ClO08/lyrics-bridge/releases/download/v1.5.9/ncm-phone-bridge-v1.5.9.apk)
 2. Open the app and grant **notification access** (required to read playback state)
 3. On your tablet or PC, open the address shown on the app's home screen, e.g. `http://192.168.1.23:8787`
 4. To like tracks and skip from the tablet, scan the QR code in the app to sign in to NetEase
@@ -64,7 +64,9 @@ for BetterLyrics) are documented in the [desktop guide](ncm-nowplaying/README.en
 ## Features
 
 - **Line-synced and word-synced lyrics** — matched against NetEase by title + artist + duration,
-  with cover art, progress and translations; tracks with a YRC version get word-by-word highlight
+  with cover art, progress and translations; tracks with a YRC version get word-by-word highlight,
+  Kuwo LRCX fills in word timings when NetEase has none, and Kuwo / LRCLIB act as fallbacks when
+  NetEase has no lyrics at all
 - **Full control from the tablet** — previous / play-pause / next / like, all handled locally
   on the phone, never routed through a PC
 - **Responsive layouts** — portrait, landscape and split-screen; controls stay centred with the
@@ -101,7 +103,7 @@ for BetterLyrics) are documented in the [desktop guide](ncm-nowplaying/README.en
 │   │   ├── NeteaseAccount.kt       QR login / likes
 │   │   └── Weapi.java              NetEase weapi crypto (plain Java)
 │   ├── app/src/main/assets/index.html   in-app lyrics page
-│   └── ncm-phone-bridge-v1.5.8.apk      current release
+│   └── ncm-phone-bridge-v1.5.9.apk      current release
 └── ncm-nowplaying/          # Node.js desktop service
     ├── src/                 server, hub, lyric matching, source adapters
     ├── public/index.html    browser lyrics page
@@ -124,8 +126,8 @@ Requires JDK 17 and Android SDK 34. Gradle comes from the wrapper.
 
 ## Known limitations
 
-- Only **NetEase Cloud Music** media sessions and lyric sources are supported; other players need
-  a different matching path
+- Only **NetEase Cloud Music** media sessions are supported; NetEase is the primary lyric source
+  with Kuwo / LRCLIB as enrichment and fallback, other players need a different matching path
 - Phone and tablet must be on the **same LAN**; AP isolation on some routers will block the connection
 - Notification access is restricted on some OEM ROMs and needs the "allow restricted settings" flow
 - Lyric matching relies on NetEase search, so obscure tracks may not resolve — you can correct it
